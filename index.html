@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Swords & Level Demo</title>
+<style>
+  body { margin:0; overflow:hidden; background:black; color:white; font-family:sans-serif;}
+  canvas { display:block; background:#000; margin:0 auto; }
+</style>
+</head>
+<body>
+<canvas id="game" width="800" height="600"></canvas>
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+
+const WIDTH = canvas.width;
+const HEIGHT = canvas.height;
+
+// Colors
+const WHITE = "#FFFFFF";
+const GREEN = "#00FF00";
+const YELLOW = "#FFFF00";
+const PURPLE = "#A020F0";
+const RED = "#FF0000";
+const GRAY = "#333333";
+const BOSS_COLOR = "#FFD700";
+
+// Map
+const MAP_WIDTH = 2000;
+const MAP_HEIGHT = 2000;
+const TILE_SIZE = 50;
+
+// Player
+let player = {x: MAP_WIDTH/2, y: MAP_HEIGHT/2, size:30, hp:25, maxHp:25, speed:4.5, level:1, swordCount:1, swordPickup:0};
+
+// Swords
+let swordAngle = 0;
+const swordColors = [WHITE, GREEN, YELLOW, PURPLE];
+
+// Obstacles
+let obstacles = [];
+for(let i=0;i<50;i++){
+    obstacles.push({x:Math.random()*(MAP_WIDTH-50), y:Math.random()*(MAP_HEIGHT-50), w:50, h:50});
+}
+
+// Monsters
+let monsters = [];
+let monsterSpawnTime = 0;
+const monsterSpeed = 4.2;
+
+// Ground swords
+let groundSwords = [];
+const MAX_GROUND_SWORDS = 100;
+const SWORD_DURATION = 6000; // ms
+
+// Score
+let score = 0;
+
+// Keys
+let keys = {};
+document.addEventListener("keydown", e => keys[e.key.toLowerCase()] = true);
+document.addEventListener("keyup", e => keys[e.key.toLowerCase()] = false);
+
+// Utilities
+function isValidPosition(x, y, w, h){
+    let rect = {x:x-w/2, y:y-h/2, w:w, h:h};
+    for(let obs of obstacles){
+        if(rect.x < obs.x + obs.w && rect.x+rect.w > obs.x && rect.y < obs.y+obs.h && rect.y+rect.h > obs.y) return false;
+    }
+    return x>0 && y>0 && x<MAP_WIDTH && y<MAP_HEIGHT;
+}
+
+function spawnMonster(isBoss=false){
+    let x, y;
+    do{
+        x = Math.random()*MAP_WIDTH;
+        y = Math.random()*MAP_HEIGHT;
+    } while(!isValidPosition(x, y, 30, 30));
+    let hp = 20 * player.level;
+    if(isBoss) hp *= 5;
+    monsters.push({x:x, y:y, hp:hp, maxHp:hp, isBoss:isBoss});
+}
+
+function spawnSword(){
+    if(groundSwords.length >= MAX_GROUND_SWORDS) return;
+    let x, y;
+    do{
+        x = Math.random()*MAP_WIDTH;
+        y = Math.random()*MAP_HEIGHT;
+    } while(!isValidPosition(x, y, 10, 20));
+    groundSwords.push({x:x, y:y, time:Date.now()});
+}
+
+// Game loop
+let lastTime = Date.now();
+let bossSpawnTimer = Date.now();
+
+function gameLoop(){
+    let now = Date.now();
+    let dt = now - lastTime;
+    lastTime = now;
+
+    // Move player
+    let dx=0, dy=0;
+    if(keys['w']) dy -= player.speed;
+    if(keys['s']) dy += player.speed;
+    if(keys['a']) dx -= player.speed;
+    if(keys['d']) dx += player.speed;
+
+    if(isValidPosition(player.x+dx, player.y, player.size, player.size)) player.x += dx;
+    if(isValidPosition(player.x, player.y+dy, player.size, player.size)) player.y += dy;
+
+    // Spawn monsters
+    if(now - monsterSpawnTime > 1500){
+        spawnMonster();
+        monsterSpawnTime = now;
+    }
+    if(now - bossSpawnTimer > 10000){
+        spawnMonster(true);
+        bossSpawnTimer = now;
+    }
+
+    // Random sword spawn
+    if(Math.random() < 0.02) spawnSword();
+
+    // Pickup swords
+    for(let i=groundSwords.length-1;i>=0;i--){
+        let s = groundSwords[i];
+        if(now - s.time > SWORD_DURATION){ groundSwords.splice(i,1); continue; }
+        if(Math.abs(s.x - player.x)<20 && Math.abs(s.y - player.y)<20){
+            player.swordPickup +=1;
+            groundSwords.splice(i,1);
+            if(player.swordPickup %2==0) player.swordCount+=1;
+            if(player.swordCount>=10){
+                player.level +=1;
+                player.swordCount=1;
+                if(player.level > swordColors.length) player.level = swordColors.length;
+            }
+        }
+    }
+
+    // Move monsters
+    for(let m of monsters){
+        let dx = player.x - m.x;
+        let dy = player.y - m.y;
+        let dist = Math.hypot(dx, dy);
+        if(dist==0) continue;
+        let step = m.isBoss ? 2.5 : monsterSpeed;
+        let moveX = step * dx / dist;
+        let moveY = step * dy / dist;
+        if(isValidPosition(m.x+moveX, m.y,30,30)) m.x += moveX;
+        if(isValidPosition(m.x, m.y+moveY,30,30)) m.y += moveY;
+        if(dist<25) player.hp -= 0.05*(m.isBoss?3:1);
+    }
+
+    // Sword attack
+    swordAngle += 0.05;
+    let removeMonsters = [];
+    for(let m of monsters){
+        for(let i=0;i<player.swordCount;i++){
+            let angle = swordAngle + 2*Math.PI/player.swordCount*i;
+            let sx = player.x + 40*Math.cos(angle);
+            let sy = player.y + 40*Math.sin(angle);
+            if(Math.hypot(m.x-sx, m.y-sy)<25){
+                let damage = player.level;
+                if(m.isBoss) damage*=3;
+                m.hp -= damage;
+                if(m.hp <=0) removeMonsters.push(m);
+            }
+        }
+    }
+    for(let m of removeMonsters){
+        monsters.splice(monsters.indexOf(m),1);
+        score +=1;
+        spawnSword();
+    }
+
+    // Draw
+    ctx.fillStyle = "black";
+    ctx.fillRect(0,0,WIDTH,HEIGHT);
+
+    // Map tiles
+    for(let x=0;x<MAP_WIDTH;x+=TILE_SIZE){
+        for(let y=0;y<MAP_HEIGHT;y+=TILE_SIZE){
+            let sx = x - player.x + WIDTH/2;
+            let sy = y - player.y + HEIGHT/2;
+            if(sx>=0 && sx<=WIDTH && sy>=0 && sy<=HEIGHT){
+                ctx.strokeStyle = GRAY;
+                ctx.strokeRect(sx, sy, TILE_SIZE, TILE_SIZE);
+            }
+        }
+    }
+
+    // Obstacles
+    for(let obs of obstacles){
+        let sx = obs.x - player.x + WIDTH/2;
+        let sy = obs.y - player.y + HEIGHT/2;
+        ctx.fillStyle = GRAY;
+        ctx.fillRect(sx, sy, obs.w, obs.h);
+    }
+
+    // Player
+    ctx.fillStyle = WHITE;
+    ctx.beginPath();
+    ctx.arc(WIDTH/2, HEIGHT/2, player.size/2,0,2*Math.PI);
+    ctx.fill();
+    // HP bar
+    ctx.fillStyle = RED;
+    ctx.fillRect(WIDTH/2 -25, HEIGHT/2-30, 50,5);
+    ctx.fillStyle = GREEN;
+    ctx.fillRect(WIDTH/2-25, HEIGHT/2-30, 50*player.hp/player.maxHp,5);
+
+    // Swords
+    for(let i=0;i<player.swordCount;i++){
+        let angle = swordAngle + 2*Math.PI/player.swordCount*i;
+        let sx = WIDTH/2 + 40*Math.cos(angle);
+        let sy = HEIGHT/2 + 40*Math.sin(angle);
+        ctx.fillStyle = swordColors[player.level-1];
+        ctx.fillRect(sx, sy, 10, 5);
+    }
+
+    // Ground swords
+    for(let s of groundSwords){
+        let gx = s.x - player.x + WIDTH/2;
+        let gy = s.y - player.y + HEIGHT/2;
+        ctx.fillStyle = YELLOW;
+        ctx.fillRect(gx, gy, 8, 20);
+    }
+
+    // Monsters
+    for(let m of monsters){
+        let mx = m.x - player.x + WIDTH/2;
+        let my = m.y - player.y + HEIGHT/2;
+        ctx.fillStyle = m.isBoss?BOSS_COLOR:RED;
+        ctx.beginPath();
+        ctx.arc(mx,my,15,0,2*Math.PI);
+        ctx.fill();
+        // HP bar
+        ctx.fillStyle = RED;
+        ctx.fillRect(mx-15, my-25, 30,5);
+        ctx.fillStyle = GREEN;
+        ctx.fillRect(mx-15, my-25, 30*m.hp/m.maxHp,5);
+    }
+
+    // HUD
+    ctx.fillStyle = WHITE;
+    ctx.fillText("Score: "+score, 10,30);
+    ctx.fillText("Level: "+player.level, 10,60);
+    ctx.fillText("Swords: "+player.swordCount, 10,90);
+
+    if(player.hp>0) requestAnimationFrame(gameLoop);
+    else ctx.fillText("Game Over", WIDTH/2-50, HEIGHT/2);
+}
+
+gameLoop();
+</script>
+</body>
+</html>
